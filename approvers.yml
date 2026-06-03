@@ -1,0 +1,12 @@
+aal_team:
+  count: 1
+  users:
+  - 'ro.ovsyannikov@tbank.ru'
+  - 'm.melgizin@tbank.ru'
+  target_branch: "master"
+  source_branch: ".*"
+  default_reviewers:
+    users:
+    - 'ro.ovsyannikov@tbank.ru'
+  default_assignees:
+    all_eligible: false

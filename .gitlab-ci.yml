@@ -1,0 +1,108 @@
+stages:
+  - lint
+  - build
+  - delivery
+  - update
+  - deploy
+
+variables:
+  DOCKER_ARTIFACTORY_REGISTRY: "docker-hosted.artifactory.tcsbank.ru"
+  DOCKER_IMAGE_TO_DEPLOY: "${DOCKER_ARTIFACTORY_REGISTRY}/${CI_PROJECT_ROOT_NAMESPACE}/${CI_PROJECT_NAME}"
+  DOCKER_BUILDER_IMG: "${DOCKER_ARTIFACTORY_REGISTRY}/cicd-images/base-kaniko:latest"
+  COLOR_MAGENTA: \033[35;1m
+  COLOR_NONE: \033[0;m
+
+.before:
+  image: $DOCKER_BUILDER_IMG
+  tags:
+    - xl
+  before_script:
+    - dp update
+    - dp auth service-acc --key-file "${SVC_ACC_KEY_FILE}"
+    - dp auth configure-kaniko --config-path /kaniko/.docker/config.json
+
+lint-python:
+  image: docker-hosted.artifactory.tcsbank.ru/python/3.13/base/bookworm:latest
+  stage: lint
+  tags:
+    - xl
+  script:
+    - python3 -m pip install --no-cache-dir ruff==0.13.1
+    - python3 -m compileall -q main.py installer src
+    - python3 -m ruff check main.py installer src
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: on_success
+    - when: never
+
+build:
+  stage: build
+  extends:
+    - .before
+  script:
+    - echo aboba
+  only:
+    - merge_requests
+  when: manual
+
+delivery-docker:
+  image: $DOCKER_BUILDER_IMG
+  stage: delivery
+  extends:
+    - .before
+  script:
+    - echo -e "${COLOR_MAGENTA}Deploying image:${DOCKER_IMAGE_TO_DEPLOY}:${CI_COMMIT_SHA}${COLOR_NONE}"
+    - /kaniko/executor
+      --dockerfile Dockerfile
+      --context $CI_PROJECT_DIR
+      --destination ${DOCKER_IMAGE_TO_DEPLOY}:${CI_COMMIT_SHA}
+      --destination ${DOCKER_IMAGE_TO_DEPLOY}:latest
+      --compressed-caching=false
+    - echo -e "${COLOR_MAGENTA}Deployed image:${DOCKER_IMAGE_TO_DEPLOY}:${CI_COMMIT_SHA}${COLOR_NONE}"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master" && $CI_PIPELINE_SOURCE == "push"'
+      when: on_success
+    - when: never
+
+.update-base:
+  image: ${DOCKER_IMAGE_TO_DEPLOY}:latest
+  stage: update
+  tags:
+    - xl
+  timeout: 12h
+  allow_failure: true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master" && $CI_PIPELINE_SOURCE == "push"'
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == "master" && $CI_PIPELINE_SOURCE == "schedule"'
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == "master" && $CI_PIPELINE_SOURCE == "web"'
+      when: manual
+      allow_failure: true
+    - when: never
+
+update-data:
+  extends: .update-base
+  script:
+    - python3 installer/update.py
+
+update-indexes:
+  extends: .update-base
+  script:
+    - python3 installer/update_indexes.py
+
+unic-deploy:
+  image: docker-hosted.artifactory.tcsbank.ru/unic/unic-main-container-1:latest
+  stage: deploy
+  extends:
+    - .before
+  script:
+    - unic deploy --stand=prod
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master" && $CI_PIPELINE_SOURCE == "push"'
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == "master" && $CI_PIPELINE_SOURCE == "web"'
+      when: manual
+    - if: '$CI_COMMIT_BRANCH == "master" && $CI_PIPELINE_SOURCE == "schedule"'
+      when: on_success
+    - when: never

@@ -1,0 +1,10 @@
+merge_request:
+  method: fast-forward
+  allow_commit_skip_approvals: true
+  resolve_outdated_diff_discussions: false
+  fork_whitelist:
+    - "src/**/*"
+    - "src/*"
+    - "installer/*"
+    - "README.md"
+    - "main.py"
